@@ -69,20 +69,35 @@ export function CountdownControls({
           Reset
         </button>
       </div>
-      <div className="flex flex-wrap items-center gap-[9px] text-xs text-muted-foreground">
-        <span>Add Time</span>
-        {ADD_TIME_MS.map((durationMs, index) => (
-          <button
-            type="button"
-            key={durationMs}
-            className={presenterButton({ size: "small" })}
-            disabled={finished}
-            onClick={() => dispatch({ type: "extend", durationMs })}
-          >
-            {["+30 sec", "+1 min", "+5 min"][index]}
-          </button>
-        ))}
-      </div>
+      {(["extend", "reduce"] as const).map((type) => (
+        <div
+          key={type}
+          role="group"
+          aria-label={type === "extend" ? "Add Time" : "Reduce Time"}
+          className="flex flex-wrap items-center gap-[9px] text-xs text-muted-foreground"
+        >
+          <span className="w-20">
+            {type === "extend" ? "Add Time" : "Reduce Time"}
+          </span>
+          {ADD_TIME_MS.map((durationMs, index) => (
+            <button
+              type="button"
+              key={durationMs}
+              className={presenterButton({ size: "small" })}
+              disabled={
+                finished ||
+                (type === "reduce" &&
+                  timer.phase !== "running" &&
+                  remaining <= 1_000)
+              }
+              onClick={() => dispatch({ type, durationMs })}
+            >
+              {type === "extend" ? "+" : "−"}
+              {["30 sec", "1 min", "5 min"][index]}
+            </button>
+          ))}
+        </div>
+      ))}
     </section>
   );
 }
