@@ -142,3 +142,125 @@ test("legacy hidden countdowns are discarded while blackout countdowns remain re
     event.timer,
   );
 });
+
+for (const phase of ["ready", "paused", "running"]) {
+  for (const adjustment of [30_000, 60_000, 300_000]) {
+    test(`reducing ${adjustment}ms updates a ${phase} countdown without changing its queue`, () => {
+      const timer =
+        phase === "ready"
+          ? { ...session, phase }
+          : phase === "paused"
+            ? { ...session, phase, remainingMs: 900_000 }
+            : { ...session, phase, deadline: now + 900_000 };
+      const before = { ...event, timer };
+      const reduced = updateEvent(
+        before,
+        { type: "reduce", durationMs: adjustment },
+        now,
+      );
+      assert.equal(
+        remainingTime(reduced.timer, now),
+        remainingTime(timer, now) - adjustment,
+      );
+      assert.equal(reduced.timer.phase, phase);
+      assert.equal(
+        reduced.timer.durationMs,
+        phase === "ready"
+          ? session.durationMs - adjustment
+          : session.durationMs,
+      );
+      assert.deepEqual(reduced.queue, event.queue);
+      assert.equal(reduced.revision, event.revision + 1);
+      assert.deepEqual(readPresenterEvent(JSON.stringify(reduced)), reduced);
+      const addedBack = updateEvent(
+        reduced,
+        { type: "extend", durationMs: adjustment },
+        now,
+      );
+      assert.equal(
+        remainingTime(addedBack.timer, now),
+        remainingTime(timer, now),
+      );
+    });
+  }
+}
+
+for (const phase of ["ready", "paused", "running"]) {
+  test(`reducing past zero safely handles a ${phase} timer and survives reload`, () => {
+    const timer =
+      phase === "ready"
+        ? { ...session, durationMs: 15_000, phase }
+        : phase === "paused"
+          ? { ...session, phase, remainingMs: 15_000 }
+          : { ...session, phase, deadline: now + 15_000 };
+    const reduced = updateEvent(
+      { ...event, timer },
+      { type: "reduce", durationMs: 30_000 },
+      now,
+    );
+    assert.equal(
+      remainingTime(reduced.timer, now),
+      phase === "running" ? 0 : 1_000,
+    );
+    assert.equal(reduced.timer.phase, phase);
+    assert.deepEqual(readPresenterEvent(JSON.stringify(reduced)), reduced);
+    assert.equal(
+      updateEvent(reduced, { type: "reduce", durationMs: 30_000 }, now),
+      reduced,
+    );
+    if (phase !== "ready") {
+      const reset = updateEvent(reduced, { type: "reset" }, now);
+      assert.equal(reset.timer.phase, "ready");
+      assert.equal(reset.timer.durationMs, session.durationMs);
+    }
+  });
+}
+
+test("reducing a running timer keeps its deadline accurate as time passes", () => {
+  const reduced = updateEvent(
+    event,
+    { type: "reduce", durationMs: 60_000 },
+    now + 12_345,
+  );
+  assert.equal(reduced.timer.deadline, event.timer.deadline - 60_000);
+  assert.equal(
+    remainingTime(reduced.timer, now + 13_345),
+    session.durationMs - 73_345,
+  );
+});
+
+test("reducing time never revives expired timers or changes other stage modules", () => {
+  const expired = {
+    ...event,
+    timer: { ...event.timer, deadline: now - 10_000 },
+  };
+  assert.equal(
+    updateEvent(expired, { type: "reduce", durationMs: 60_000 }, now),
+    expired,
+  );
+  const clock = updateEvent(
+    event,
+    { type: "output", output: { kind: "clock", twentyFourHours: true } },
+    now,
+  );
+  assert.equal(
+    updateEvent(clock, { type: "reduce", durationMs: 60_000 }, now),
+    clock,
+  );
+});
+
+test("a reduction during blackout is retained when the stage is restored", () => {
+  const black = updateEvent(event, { type: "blackout" }, now);
+  const reduced = updateEvent(
+    black,
+    { type: "reduce", durationMs: 300_000 },
+    now,
+  );
+  const restored = updateEvent(
+    readPresenterEvent(JSON.stringify(reduced)),
+    { type: "restore" },
+    now,
+  );
+  assert.equal(restored.output.kind, "countdown");
+  assert.equal(restored.timer.deadline, event.timer.deadline - 300_000);
+});
