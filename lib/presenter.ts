@@ -133,7 +133,7 @@ export type PresenterCommand =
   | { type: "output"; output: StageOutput }
   | { type: "image-fit"; imageId: string; fit: ImageFit }
   | { type: "play" | "pause" | "reset" | "end" | "blackout" | "restore" }
-  | { type: "extend"; durationMs: (typeof ADD_TIME_MS)[number] };
+  | { type: "extend" | "reduce"; durationMs: (typeof ADD_TIME_MS)[number] };
 
 function showOutput(
   event: PresenterEvent,
@@ -246,21 +246,31 @@ export function updateEvent(
       next = { ...session, phase: "ready" };
       break;
     case "extend":
+    case "reduce": {
       if (!remainingMs) return event;
+      const adjustment =
+        command.type === "extend" ? command.durationMs : -command.durationMs;
+      // Keep ready/paused timers startable; running timers may expire at zero.
+      const adjustedRemaining = Math.max(
+        timer.phase === "running" ? 0 : Math.min(1_000, remainingMs),
+        remainingMs + adjustment,
+      );
+      if (adjustedRemaining === remainingMs) return event;
       if (timer.phase === "ready") {
-        next = { ...timer, durationMs: durationMs + command.durationMs };
+        next = { ...timer, durationMs: adjustedRemaining };
         break;
       }
       next = {
         ...(timer.phase === "running"
-          ? { ...timer, deadline: timer.deadline + command.durationMs }
-          : { ...timer, remainingMs: remainingMs + command.durationMs }),
+          ? { ...timer, deadline: now + adjustedRemaining }
+          : { ...timer, remainingMs: adjustedRemaining }),
         warningCeilingMs: Math.max(
           warningCeilingMs ?? durationMs,
-          remainingMs + command.durationMs,
+          adjustedRemaining,
         ),
       };
       break;
+    }
   }
   return {
     ...event,
